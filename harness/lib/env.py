@@ -80,6 +80,24 @@ def find_chrome() -> str:
     )
 
 
+def chrome_gpu_flags() -> list[str]:
+    """Chrome flags that give headless Chrome a hardware WebGPU adapter on this platform.
+
+    Mirrors `chromeGpuFlags()` in env.mjs. macOS: ANGLE on Metal. Linux: Dawn on Vulkan
+    (all four flags are required on Mesa). Windows: Chrome's default backend.
+    Override with CHROME_GPU_FLAGS="--a --b" in `.env`.
+    """
+    ensure_env()
+    override = (os.environ.get("CHROME_GPU_FLAGS") or "").strip()
+    if override:
+        return override.split()
+    if sys.platform == "darwin":
+        return ["--enable-unsafe-webgpu", "--use-angle=metal"]
+    if sys.platform.startswith("linux"):
+        return ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--use-gl=angle"]
+    return ["--enable-unsafe-webgpu"]
+
+
 def find_blender(prefer_repo_wrapper: bool = False) -> str:
     """Locate Blender binary across macOS, Linux, and Windows."""
     ensure_env()

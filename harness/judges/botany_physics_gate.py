@@ -35,7 +35,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "harness"))
-from lib.env import find_chrome
+from lib.env import chrome_gpu_flags, find_chrome
 MANIFEST_PATH = ROOT / "scenes/03-forest-house/botany_v2/quixel_rigged/manifest.json"
 CHROME = find_chrome()
 
@@ -254,7 +254,7 @@ def main():
     cdp_port = 9305
     proc = subprocess.Popen(
         [
-            CHROME, "--headless=new", "--enable-unsafe-webgpu", "--use-angle=metal",
+            CHROME, "--headless=new", *chrome_gpu_flags(),
             f"--remote-debugging-port={cdp_port}", "--window-size=1280,800", "--no-first-run",
             "--user-data-dir=/tmp/chrome_botany_physics_gate", "about:blank",
         ],

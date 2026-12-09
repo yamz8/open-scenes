@@ -24,7 +24,7 @@ const flag = (name, def = null) => {
 const PORT_HTTP = Number(flag('--port', '8731'));
 const W = Number(flag('--width', '1920'));
 const H = Number(flag('--height', '1080'));
-import { findChrome } from './env.mjs';
+import { findChrome, chromeGpuFlags } from './env.mjs';
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const CHROME = findChrome();
 
@@ -36,7 +36,7 @@ async function withChrome(fn) {
   const chrome = spawn(CHROME, [
     '--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`,
     '--disable-http-cache', '--hide-scrollbars', `--window-size=${W},${H}`,
-    '--force-device-scale-factor=1', 'about:blank',
+    '--force-device-scale-factor=1', ...chromeGpuFlags(), 'about:blank',
   ], { stdio: 'ignore' });
 
   let target;

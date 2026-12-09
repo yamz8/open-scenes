@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from lib.env import find_chrome
+from lib.env import chrome_gpu_flags, find_chrome
 OUT_MP4 = ROOT / "scenes/03-forest-house/botany_v2/botany_xpbd_twitter_showcase.mp4"
 CHROME = find_chrome()
 WIDTH, HEIGHT = 1920, 1080
@@ -46,8 +46,7 @@ def main():
         [
             CHROME,
             "--headless=new",
-            "--enable-unsafe-webgpu",
-            "--use-angle=metal",
+            *chrome_gpu_flags(),
             f"--remote-debugging-port={port}",
             f"--window-size={WIDTH},{HEIGHT}",
             "--force-device-scale-factor=1",

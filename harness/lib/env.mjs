@@ -66,6 +66,21 @@ export function findChrome() {
   throw new Error('Chrome/Chromium not found. Install Chrome or set CHROME=/path/to/chrome in .env.');
 }
 
+// Chrome flags that give headless Chrome a hardware WebGPU adapter on this platform.
+// macOS: ANGLE on Metal. Linux: Dawn on Vulkan (all four flags are required; without
+// `--use-gl=angle` or `--ignore-gpu-blocklist` requestAdapter() returns null on Mesa).
+// Windows: Chrome's default D3D12 backend. Override with CHROME_GPU_FLAGS="--a --b" in `.env`.
+export function chromeGpuFlags() {
+  ensureEnv();
+  const override = (process.env.CHROME_GPU_FLAGS || '').trim();
+  if (override) return override.split(/\s+/);
+  if (process.platform === 'darwin') return ['--enable-unsafe-webgpu', '--use-angle=metal'];
+  if (process.platform === 'linux') {
+    return ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-gl=angle'];
+  }
+  return ['--enable-unsafe-webgpu'];
+}
+
 export function getAssetsBaseUrl() {
   ensureEnv();
   return (process.env.ASSETS_BASE_URL || 'https://open-scenes.ege-017.workers.dev').replace(/\/+$/, '');

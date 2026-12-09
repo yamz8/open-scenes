@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * verify_live.mjs — Zero-dependency Node 24 headless Chrome Metal WebGPU verifier.
+ * verify_live.mjs — Zero-dependency Node 24 headless Chrome WebGPU verifier (Metal on macOS, Vulkan on Linux).
  *
  * Promotes the fast Scene 03 iteration loop into a single reusable harness command:
  *   ./harness/scene verify-live web/scene03_live.html?controls=1 \
@@ -8,7 +8,7 @@
  *
  * Features:
  *   - Ephemeral local HTTP server with full WebGPU/binary MIME types (.hmesh, .vgm, .glb, .bin)
- *   - Headless Chrome (--headless=new --enable-unsafe-webgpu --use-angle=metal) via native WebSocket CDP
+ *   - Headless Chrome (--headless=new + per-platform WebGPU flags from env.mjs chromeGpuFlags()) via native WebSocket CDP
  *   - Automatic readiness wait (#loading.done or body[data-state="live"])
  *   - Supports timed --fire <eventId>@<waitMs>, --click <u,v>@<waitMs>, --eval <js>, --snap <path>
  *   - Strict zero-error gate: exits 1 on ANY console.error, uncaught exception, or failed WebGPU load
@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-import { findChrome } from './env.mjs';
+import { findChrome, chromeGpuFlags } from './env.mjs';
 const CHROME = findChrome();
 
 const MIME = {
@@ -87,7 +87,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startStaticServer() {
   const server = http.createServer((req, res) => {
     const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-    const rel = urlPath.replace(/^\/+/, '') || 'web/index.html';
+    let rel = urlPath.replace(/^\/+/, '') || 'web/index.html';
+    // Pages under web/ (stream_view.html, index.html) load `scenes/<id>/...` relative to
+    // themselves; map web/scenes/* -> scenes/* like server/director.mjs does.
+    if (rel.startsWith('web/scenes/') && !fs.existsSync(path.join(ROOT, rel))) rel = rel.slice(4);
     const fp = path.join(ROOT, rel);
     if (!fp.startsWith(ROOT) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
       res.writeHead(404);
@@ -114,8 +117,7 @@ async function main() {
     '--headless=new',
     '--remote-debugging-port=0',
     '--no-sandbox',
-    '--enable-unsafe-webgpu',
-    '--use-angle=metal',
+    ...chromeGpuFlags(),
     '--autoplay-policy=no-user-gesture-required',
     `--window-size=${cfg.width},${cfg.height}`,
     `--user-data-dir=${userDir}`,
@@ -140,6 +142,7 @@ async function main() {
   let msgId = 1;
   const pending = new Map();
   const errors = [];
+  const warnings = []; // non-fatal; e.g. stream.js logs why a renderer did not start
   ws.addEventListener('message', (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && pending.has(m.id)) {
@@ -151,6 +154,8 @@ async function main() {
       errors.push('EXCEPTION: ' + (m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text));
     } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
       errors.push('CONSOLE.ERROR: ' + m.params.args.map((a) => a.value || a.description).join(' '));
+    } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'warning') {
+      warnings.push(m.params.args.map((a) => a.value || a.description).join(' '));
     }
   });
 
@@ -236,7 +241,7 @@ async function main() {
     }
   }
 
-  console.log(JSON.stringify({ url: cfg.url, ready, loadMs, errors, outputs }, null, 2));
+  console.log(JSON.stringify({ url: cfg.url, ready, loadMs, errors, warnings, outputs }, null, 2));
 
   ws.close();
   chrome.kill();

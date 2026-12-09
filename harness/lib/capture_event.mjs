@@ -59,7 +59,7 @@ const FIRES = flagsAll('--fire').map((spec) => {
   return { id, offset: off !== undefined ? Number(off) : 0.0 };
 });
 
-import { findChrome } from './env.mjs';
+import { findChrome, chromeGpuFlags } from './env.mjs';
 const CHROME = findChrome();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -71,7 +71,7 @@ const cdpPort = 9300 + Math.floor(Math.random() * 500);
 const chrome = spawn(CHROME, [
   '--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`,
   '--disable-http-cache', '--hide-scrollbars', `--window-size=${W},${H}`,
-  '--force-device-scale-factor=1', 'about:blank',
+  '--force-device-scale-factor=1', ...chromeGpuFlags(), 'about:blank',
 ], { stdio: 'ignore' });
 
 const cleanup = (code, msg) => {

@@ -5,14 +5,14 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findChrome } from './env.mjs';
+import { findChrome, chromeGpuFlags } from './env.mjs';
 
 const [url, out, t0, n, dt, W = '1920', H = '1080'] = process.argv.slice(2);
 const CHROME = findChrome();
 const profile = mkdtempSync(join(tmpdir(), 'scene-chrome-'));
 const port = 9300 + Math.floor(Math.random() * 500);
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--disable-http-cache', '--hide-scrollbars',
-  `--window-size=${W},${H}`, '--force-device-scale-factor=1', 'about:blank'], { stdio: 'ignore' });
+  `--window-size=${W},${H}`, '--force-device-scale-factor=1', ...chromeGpuFlags(), 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const done = (code, msg) => { if (msg) console.error(msg); chrome.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(code); };
 
