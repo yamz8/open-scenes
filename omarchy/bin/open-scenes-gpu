@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# open-scenes-gpu: on-demand GPU build worker for Open Scenes on Google Cloud.
+#
+#   open-scenes-gpu up [--spot|--spot-fallback] [--wait HOURS]
+#                                                create the VM from the latest snapshot in the first region with an L4 free
+#                                                (--spot-fallback: try on-demand, then Spot, in each region)
+#   open-scenes-gpu down                         stop, snapshot the disk, delete the VM and its disk (keeps 2 snapshots)
+#   open-scenes-gpu status                       show the VM and snapshots
+#
+# Follows Google's "Troubleshoot resource availability errors" guidance: snapshot the disk so the VM is not tied to
+# one zone, and use region-level bulk create so Compute Engine picks a zone that has capacity.
+# The harness reaches the VM as `open-scenes-gpu` (SCENE_WORKER in open-scenes/.env), via ~/.ssh/open-scenes-gpu.conf.
+set -euo pipefail
+
+PROJECT=open-scenes
+NAME=open-scenes-gpu
+MACHINE=g2-standard-8
+LABEL=purpose=open-scenes-build
+REGIONS=(europe-west4 europe-west1 europe-west3 europe-west2 us-east1 us-central1 us-east4 us-west1 us-west4)
+SSH_CONF="$HOME/.ssh/open-scenes-gpu.conf"
+KEEP_SNAPSHOTS=2
+
+g() { gcloud --project="$PROJECT" --quiet "$@"; }
+log() { echo "[$(date '+%H:%M:%S')] $*"; }
+instance_zone() { g compute instances list --filter="name=$NAME" --format='value(zone.basename())' 2>/dev/null; }
+latest_snapshot() { g compute snapshots list --filter="labels.purpose=open-scenes-build AND status=READY" --sort-by=~creationTimestamp --limit=1 --format='value(name)'; }
+
+write_ssh_conf() {
+  local zone=$1 ip id
+  ip=$(g compute instances describe "$NAME" --zone="$zone" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')
+  id=$(g compute instances describe "$NAME" --zone="$zone" --format='value(id)')
+  cat > "$SSH_CONF" <<EOF
+# Written by open-scenes-gpu up ($(date '+%F %T')); zone $zone
+Host $NAME
+    HostName $ip
+    User $USER
+    IdentityFile ~/.ssh/google_compute_engine
+    IdentitiesOnly yes
+    HostKeyAlias compute.$id
+    UserKnownHostsFile ~/.ssh/google_compute_known_hosts
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 30
+EOF
+  chmod 600 "$SSH_CONF"
+  grep -qxF "Include open-scenes-gpu.conf" "$HOME/.ssh/config" 2>/dev/null || {
+    { echo "Include open-scenes-gpu.conf"; echo; cat "$HOME/.ssh/config" 2>/dev/null || true; } > "$HOME/.ssh/config.new"
+    mv "$HOME/.ssh/config.new" "$HOME/.ssh/config"; chmod 600 "$HOME/.ssh/config"
+  }
+}
+
+wait_ssh() {
+  for _ in $(seq 1 40); do
+    if ssh -o BatchMode=yes -o ConnectTimeout=10 "$NAME" true 2>/dev/null; then return 0; fi
+    sleep 8
+  done
+  return 1
+}
+
+cmd_up() {
+  local spot=0 wait_h=0
+  while [ $# -gt 0 ]; do case $1 in --spot) spot=1;; --spot-fallback) spot=2;; --wait) wait_h=$2; shift;; *) echo "unknown option $1"; exit 2;; esac; shift; done
+  local zone; zone=$(instance_zone)
+  if [ -n "$zone" ]; then
+    local st; st=$(g compute instances describe "$NAME" --zone="$zone" --format='value(status)')
+    if [ "$st" != RUNNING ]; then log "VM exists in $zone ($st), starting"; g compute instances start "$NAME" --zone="$zone"; fi
+  else
+    local snap; snap=$(latest_snapshot)
+    [ -n "$snap" ] || { echo "no READY snapshot labelled $LABEL"; exit 1; }
+    # spot=0: on-demand only; 1: Spot only; 2: on-demand, then Spot, in each region
+    local models=(STANDARD); [ $spot = 1 ] && models=(SPOT); [ $spot = 2 ] && models=(STANDARD SPOT)
+    local end=$(( $(date +%s) + ${wait_h%.*} * 3600 )) pass=0
+    log "creating $NAME ($MACHINE + L4, ${models[*]}) from snapshot $snap"
+    while :; do
+      pass=$((pass+1))
+      for r in "${REGIONS[@]}"; do
+        for m in "${models[@]}"; do
+          local model=(--provisioning-model=STANDARD --maintenance-policy=TERMINATE)
+          [ "$m" = SPOT ] && model=(--provisioning-model=SPOT --instance-termination-action=STOP --maintenance-policy=TERMINATE)
+          [ -z "$(instance_zone)" ] || { zone=$(instance_zone); log "VM already exists in $zone"; break 3; }
+          if out=$(g compute instances bulk create --region="$r" --count=1 --predefined-names="$NAME" \
+                --machine-type="$MACHINE" "${model[@]}" --source-snapshot="$snap" \
+                --boot-disk-size=200GB --boot-disk-type=pd-balanced --labels="$LABEL" 2>&1); then
+            zone=$(instance_zone); [ -n "$zone" ] && { log "created in $zone ($m)"; break 3; }
+          fi
+          log "  $r $m: $(echo "$out" | grep -oE 'RESOURCE_POOL_EXHAUSTED[A-Z_]*|STOCKOUT|not have enough resources|unavailable|QUOTA[A-Z_]*' | head -1 || echo "$out" | tail -1)"
+        done
+      done
+      [ "$(date +%s)" -lt "$end" ] || { log "no L4 free in any region after $pass pass(es); nothing created"; exit 1; }
+      log "pass $pass found no capacity, retrying in 10 min"; sleep 600
+    done
+  fi
+  write_ssh_conf "$zone"
+  log "waiting for SSH"; wait_ssh || { echo "SSH did not come up"; exit 1; }
+  ssh -o BatchMode=yes "$NAME" 'nvidia-smi --query-gpu=name,memory.total --format=csv,noheader'
+  log "ready: SCENE_WORKER=$NAME (zone $zone). Run 'open-scenes-gpu down' when finished."
+}
+
+cmd_down() {
+  local zone; zone=$(instance_zone)
+  [ -n "$zone" ] || { log "no VM running; nothing to do"; return 0; }
+  log "stopping $NAME in $zone"; g compute instances stop "$NAME" --zone="$zone"
+  local snap="$NAME-$(date +%Y%m%d-%H%M)"
+  log "snapshotting disk to $snap"
+  g compute snapshots create "$snap" --source-disk="$NAME" --source-disk-zone="$zone" --labels="$LABEL"
+  [ "$(g compute snapshots describe "$snap" --format='value(status)')" = READY ] || { echo "snapshot $snap not READY; VM kept"; exit 1; }
+  log "deleting VM and its disk"; g compute instances delete "$NAME" --zone="$zone" --delete-disks=all
+  g compute snapshots list --filter="labels.purpose=open-scenes-build" --sort-by=~creationTimestamp --format='value(name)' \
+    | tail -n +$((KEEP_SNAPSHOTS+1)) | while read -r old; do log "deleting old snapshot $old"; g compute snapshots delete "$old"; done
+  rm -f "$SSH_CONF"
+  log "done: only snapshots remain"
+}
+
+cmd_status() {
+  g compute instances list --filter="name=$NAME" --format='table(name,zone.basename(),machineType.basename(),scheduling.provisioningModel,status)'
+  g compute snapshots list --filter="labels.purpose=open-scenes-build" --sort-by=~creationTimestamp --format='table(name,status,storageBytes.size(units_out=G),creationTimestamp.date())'
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@";;
+  down) cmd_down;;
+  status) cmd_status;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2;;
+esac
