@@ -1,0 +1,52 @@
+{
+ "name": "91-retro82-gateway",
+ "stream": {
+  "tap_code": "91",
+  "osd_cam": "CAM-91  91 RETRO82 GATEWAY",
+  "rtsp": "rtsp://10.41.18.204:554/91-retro82-gateway",
+  "tz_offset_h": 1
+ },
+ "proxy": {
+  "tag": "m1",
+  "samples": 256,
+  "sigma": 0.03,
+  "g": 0.75,
+  "model": 1
+ },
+ "extend_lights": {
+  "proxy_tag": "m1"
+ },
+ "cables": {
+  "enabled": true
+ },
+ "objects": [],
+ "events": [],
+ "air": {
+  "proxy_tag": null
+ },
+ "wind": {
+  "dir": [
+   0.94,
+   -0.34
+  ]
+ },
+ "gbuffer": {
+  "width": 4128,
+  "variants": [
+   {
+    "mode": "plate",
+    "out": "bundle/gbuffer.png"
+   }
+  ]
+ },
+ "verify_judges": [
+  [
+   "reach",
+   "m1"
+  ]
+ ],
+ "split_lights": {
+  "far_warm_only": false,
+  "far_window_r": null
+ }
+}

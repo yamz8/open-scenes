@@ -41,15 +41,29 @@ abstract or graphic designs, space.
 2. `./harness/scene init <slug>`, put the still at `scenes/<slug>/plate/plate.jpg`, copy the scene folder to the
    worker (`rsync -a scenes/<slug>/ open-scenes-gpu:projects/open-scenes/scenes/<slug>/`).
 3. Scenes with lights need lamp-off helpers (`plate/helpers/wall_off.jpg`, `all_off.jpg`) before `split_lights`;
-   nothing in the harness makes them. Generate them with the image model (`harness/stages/plate_detail.py`'s
-   `call`), feeding the wall-off result back in for all-off, and check that nothing but the light changed.
-4. `./harness/scene build <slug> --all`.
-5. `omarchy/bin/open-scenes-gpu down`: stop, snapshot the disk, delete the VM and its disk (keeps 2 snapshots).
+   nothing in the harness makes them. `omarchy/bin/off_helpers.py <scene_dir> <prompts.json>` makes them with the
+   repo's Gemini image call (all-off is made from the wall-off result); check that nothing but the light changed.
+   Free-hanging wires: write `plate/cables_found.json` (rough points as fractions of the frame; the build snaps
+   them to the real wire) and set `"cables": {"enabled": true}`.
+4. `rsync -a scenes/<slug>/ open-scenes-gpu:projects/open-scenes/scenes/<slug>/`, then `./harness/scene build <slug>`.
+5. Record on the worker (`node server/director.mjs` running there):
+   `node omarchy/bin/capture_canvas.mjs --scene <slug> --out ~/cap/x --duration 10 --fps 30 --lights omarchy/scenes/<slug>/lights.mjs --query "snow=0&noise=0&ip=0&glare=0&autoExp=0&sharp=0&tempNoise=0&mountShake=0"`.
+   Headless Chrome on the server renders WebGPU on the L4 but its page screenshots are black, so this reads the
+   canvas directly (harness `capture_event` cannot be used there).
+6. `omarchy/bin/still_delta.py <still> ~/cap/x out.mp4`: frame = still + render(t) - render(0) in linear light, so
+   frame 0 is exactly the still and only the motion is added (the renderer's camera look brightens lamps).
+7. `omarchy/bin/open-scenes-gpu down`: stop, snapshot the disk, delete the VM and its disk (keeps 2 snapshots).
 
 Measured on the 02A laundry plate (Spot L4, 2026-12-10): full build about 6.5 min of GPU time.
 
 ## Not done yet
 
 - A loop period shared by every effect, so a capture restarts exactly.
-- Recording 4K frames on the worker (headless Chrome WebGPU on the L4 is untested) and encoding to the
-  omarchy-themes-loops standard.
+- 4K recording and encoding to the omarchy-themes-loops standard (1080p works: about 0.5 s per frame on the L4).
+- Mist and wire sway are not periodic yet, so clips do not loop seamlessly.
+
+## Scenes
+
+| Scene | Still | Status |
+|---|---|---|
+| `91-retro82-gateway` | retro-82/4-gateway (art: Raja Nandepu) | built; 10 s 1080p test clip (door glow breathes, cyan rings pulse, wires and mist drift) |
